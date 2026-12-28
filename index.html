@@ -25,7 +25,6 @@
       height: 100vh;
       background: #000000;
     }
-    /* Fallback super minimalis — hanya muncul jika acha.jpg gagal dimuat (misal buka lewat file:// tanpa server) */
     #fallback {
       position: fixed;
       inset: 0;
@@ -33,7 +32,7 @@
       align-items: center;
       justify-content: center;
       background: #000000;
-      color: #dfd2c4;
+      color: #e6d7c8;
       font-family: 'SF Mono', Consolas, Menlo, monospace;
       font-size: 13px;
       letter-spacing: 0.04em;
@@ -42,13 +41,9 @@
       padding: 24px;
     }
     #fallback span {
-      border: 1px solid rgba(223, 210, 196, 0.35);
+      border: 1px solid rgba(230, 215, 200, 0.35);
       padding: 12px 20px;
       border-radius: 6px;
-      transition: background 0.2s ease;
-    }
-    #fallback span:hover {
-      background: rgba(223, 210, 196, 0.08);
     }
     #fileInput {
       display: none;
@@ -59,22 +54,28 @@
   <canvas id="glCanvas"></canvas>
 
   <div id="fallback">
-    <span>File <b>acha.jpg</b> belum terbaca. Klik di sini untuk memilih foto Acha</span>
+    <span>Foto Acha belum terbaca. Klik di sini untuk memilih foto secara manual</span>
   </div>
   <input id="fileInput" type="file" accept="image/*" />
 
   <script>
     (function () {
-      const IMAGE_FILENAME = 'acha.jpg';
+      // Otomatis cek beberapa variasi nama file agar cocok dengan repo GitHub
+      const IMAGE_CANDIDATES = [
+        'acha.jpg',
+        'acha pixel.jpg',
+        'acha.jpeg',
+        'acha.png',
+        'Acha.jpg'
+      ];
 
-      // Koordinat presisi hasil pengukuran foto Acha (1000x563)
-      // Titik tengah mata: x=461/1000, y=51/563 | Pusat wajah+helm: x=425/1000
+      // Koordinat presisi foto Acha (pusat wajah+helm & titik tengah kedua mata)
       const PHOTO_META = {
-        cropLeft: 0.010,
-        cropRight: 0.840,
-        padTopRatio: 0.064,
-        padBottomRatio: 0.056,
-        padSideRatio: 0.050,
+        cropLeft: 0.015,
+        cropRight: 0.825,
+        padTopRatio: 0.060,
+        padBottomRatio: 0.055,
+        padSideRatio: 0.055,
         eyeOrigX: 0.461,
         eyeOrigY: 0.091
       };
@@ -98,14 +99,15 @@
         return;
       }
 
+      const pointRange = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) || [1, 64];
+      const maxSupportedPt = Math.min(pointRange[1], 128);
+
       // ============================================================
-      // 1. ATLAS ANGKA RESOLUSI TINGGI (1024x1024, grid 4x4, mipmap)
-      //    Setiap angka 0-9 menempati sel 256x256px agar tetap tajam
-      //    meski sangat kecil di awal maupun saat zoom 4.4x ke mata
+      // 1. ATLAS ANGKA 0-9 RESOLUSI TINGGI & TEBAL (TAJAM DI SEMUA ZOOM)
       // ============================================================
       function createDigitAtlas(glCtx) {
         const size = 1024;
-        const cell = size / 4; // 256px per digit
+        const cell = size / 4; // 256x256 per angka
         const c = document.createElement('canvas');
         c.width = size;
         c.height = size;
@@ -114,7 +116,7 @@
         ctx.fillStyle = '#ffffff';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font = '600 186px "SF Mono", "JetBrains Mono", Consolas, Menlo, "Courier New", monospace';
+        ctx.font = '800 206px "SF Mono", "JetBrains Mono", Consolas, Menlo, "Courier New", monospace';
 
         for (let i = 0; i < 10; i++) {
           const col = i % 4;
@@ -137,7 +139,7 @@
       }
 
       // ============================================================
-      // 2. SHADER WEBGL (GPU 60 FPS — GELOMBANG KANAN-KE-KIRI & ZOOM)
+      // 2. SHADER WEBGL — PACKING RAPAT PRESISI & TIMELINE VIDEO 23 DETIK
       // ============================================================
       const VERT_SRC = `
         precision highp float;
@@ -153,77 +155,81 @@
         uniform float uImgAspect;
         uniform float uZoom;
         uniform vec2 uFocus;
-        uniform float uBaseSize;
+        uniform float uCols;
+        uniform float uMaxPt;
 
         varying float vDigit;
         varying vec3 vColor;
         varying float vAlpha;
 
         void main() {
-          // 0.0s - 0.55s: Muncul perlahan dari layar hitam pekat
-          float fadeIn = smoothstep(0.0, 0.55, uTime);
+          // 0.0s - 0.5s: Muncul mulus dari hitam pekat
+          float fadeIn = smoothstep(0.0, 0.50, uTime);
 
-          // 1.45s - 3.65s: Sapuan gelombang kanan -> kiri mengunci angka ke wajah & helm
-          float sweepStart = 1.40 + (1.0 - aTarget.x) * 1.48 + (aRand.x - 0.5) * 0.44;
+          // 1.3s - 3.6s: Gelombang sapuan kanan -> kiri mengunci rapat ke wajah & helm
+          float sweepStart = 1.25 + (1.0 - aTarget.x) * 1.45 + (aRand.x - 0.5) * 0.40;
           float lockDur = 1.15 + aRand.y * 0.35;
           float prog = clamp((uTime - sweepStart) / lockDur, 0.0, 1.0);
           float ease = 1.0 - pow(1.0 - prog, 5.0);
           float disperse = 1.0 - ease;
 
-          // Awan partikel bergelombang organik (mirip detik 00:01.75 - 00:03.25 di video)
-          float tf = uTime * 1.38;
-          float wave1 = sin(aTarget.y * 15.0 + aTarget.x * 7.5 - tf * 1.95 + aRand.x * 2.4);
-          float wave2 = cos(aTarget.x * 12.0 - aTarget.y * 9.5 + tf * 1.55 + aRand.y * 3.1);
-          float ang = aRand.z * 6.2831853 + tf * 0.85 + wave1 * 1.45;
-          float rad = (0.13 + 0.42 * aRand.y) * (0.68 + 0.32 * sin(tf + aRand.x * 6.28318));
+          // Aliran partikel organik sebelum mengunci (seperti detik 00:02 di video)
+          float tf = uTime * 1.42;
+          float wave1 = sin(aTarget.y * 14.0 + aTarget.x * 7.0 - tf * 1.9 + aRand.x * 2.5);
+          float wave2 = cos(aTarget.x * 11.5 - aTarget.y * 9.0 + tf * 1.5 + aRand.y * 3.1);
+          float ang = aRand.z * 6.2831853 + tf * 0.8 + wave1 * 1.35;
+          float rad = (0.12 + 0.38 * aRand.y) * (0.70 + 0.30 * sin(tf + aRand.x * 6.28318));
 
           vec2 swirl = vec2(
-            cos(ang) * rad + wave1 * 0.14 - 0.19 * disperse,
-            sin(ang) * rad * 0.84 + wave2 * 0.11
+            cos(ang) * rad + wave1 * 0.13 - 0.18 * disperse,
+            sin(ang) * rad * 0.84 + wave2 * 0.10
           );
 
-          vec2 pos = aTarget + swirl * (disperse * disperse * 0.88 + disperse * 0.32);
+          vec2 pos = aTarget + swirl * (disperse * disperse * 0.86 + disperse * 0.30);
 
-          // Proyeksi kamera presisi tanpa distorsi di laptop maupun HP
+          // Proyeksi kamera & perhitungan lebar sel piksel fisik agar angka selalu rapat sempurna
           float viewAspect = uResolution.x / uResolution.y;
           vec2 rel = pos - uFocus;
           float scaleX;
           float scaleY;
+          float portraitPxW;
           if (viewAspect > uImgAspect) {
-            scaleY = 1.90 * uZoom;
+            scaleY = 1.92 * uZoom;
             scaleX = scaleY * (uImgAspect / viewAspect);
+            portraitPxW = uResolution.y * 0.96 * uImgAspect * uZoom;
           } else {
-            scaleX = 1.90 * uZoom;
+            scaleX = 1.92 * uZoom;
             scaleY = scaleX * (viewAspect / uImgAspect);
+            portraitPxW = uResolution.x * 0.96 * uZoom;
           }
 
           vec2 ndc = vec2(rel.x * scaleX, -rel.y * scaleY);
           gl_Position = vec4(ndc, 0.0, 1.0);
 
-          // Sebagian kecil angka berubah halus perlahan agar potret terasa hidup
-          float flipTick = floor(uTime * 1.8 + aRand.z * 100.0);
-          float canFlip = step(0.92, aRand.x);
+          // Sebagian kecil angka berkedip pelan agar terasa hidup
+          float flipTick = floor(uTime * 1.6 + aRand.z * 90.0);
+          float canFlip = step(0.93, aRand.x);
           vDigit = mod(aDigit + canFlip * flipTick, 10.0);
 
-          // Ukuran pixel/angka sangat kecil di awal, tetap super tajam saat zoom ke mata
-          float sizeJitter = 0.78 + 0.38 * aRand.z;
-          float lumSize = 0.76 + 0.34 * aLum;
-          float zoomScale = pow(uZoom, 0.91);
-          float flightScale = 1.0 + disperse * 0.24;
-          float ptSize = uBaseSize * uDpr * sizeJitter * lumSize * zoomScale * flightScale;
-          gl_PointSize = clamp(ptSize, 1.25 * uDpr, 52.0 * uDpr);
+          // Ukuran angka langsung mengikuti jarak antar-sel (cellPx) -> RAPAT & SUPER DETAIL
+          float cellPx = portraitPxW / uCols;
+          float sizeJitter = 0.88 + 0.24 * aRand.z;
+          float lumSize = 1.18 + 0.50 * pow(aLum, 0.75);
+          float flightScale = 1.0 + disperse * 0.22;
+          float ptSize = cellPx * lumSize * sizeJitter * flightScale;
+          gl_PointSize = clamp(ptSize, 2.0 * uDpr, uMaxPt);
 
-          // Palet monokrom krem-hangat identik dengan video di atas hitam pekat
-          vec3 colShadow = vec3(0.30, 0.25, 0.22);
-          vec3 colMid    = vec3(0.77, 0.68, 0.60);
-          vec3 colHigh   = vec3(0.97, 0.92, 0.86);
+          // Palet monokrom krem hangat identik dengan video
+          vec3 colShadow = vec3(0.26, 0.21, 0.18);
+          vec3 colMid    = vec3(0.84, 0.75, 0.66);
+          vec3 colHigh   = vec3(1.00, 0.96, 0.90);
           vec3 col = aLum < 0.5
             ? mix(colShadow, colMid, aLum * 2.0)
             : mix(colMid, colHigh, (aLum - 0.5) * 2.0);
 
-          float twinkle = 0.94 + 0.06 * sin(uTime * 2.8 + aRand.y * 42.0);
-          vColor = col * (1.0 + disperse * 0.16) * twinkle;
-          vAlpha = fadeIn * (0.34 + 0.66 * pow(aLum, 0.72)) * (1.0 - disperse * 0.16);
+          float twinkle = 0.95 + 0.05 * sin(uTime * 2.4 + aRand.y * 38.0);
+          vColor = col * (1.0 + disperse * 0.14) * twinkle;
+          vAlpha = fadeIn * (0.42 + 0.58 * pow(aLum, 0.58)) * (1.0 - disperse * 0.14);
         }
       `;
 
@@ -240,9 +246,10 @@
           float idx = floor(vDigit + 0.5);
           float colIdx = mod(idx, 4.0);
           float rowIdx = floor(idx / 4.0);
-          vec2 uv = (vec2(colIdx, rowIdx) + gl_PointCoord * 0.90 + 0.05) * 0.25;
-          float g = texture2D(uAtlas, uv).a;
-          if (g < 0.07) discard;
+          vec2 uv = (vec2(colIdx, rowIdx) + gl_PointCoord * 0.92 + 0.04) * 0.25;
+          float rawG = texture2D(uAtlas, uv).a;
+          float g = smoothstep(0.08, 0.72, rawG);
+          if (g < 0.05) discard;
           gl_FragColor = vec4(vColor, g * vAlpha);
         }
       `;
@@ -277,21 +284,60 @@
         uImgAspect: gl.getUniformLocation(program, 'uImgAspect'),
         uZoom: gl.getUniformLocation(program, 'uZoom'),
         uFocus: gl.getUniformLocation(program, 'uFocus'),
-        uBaseSize: gl.getUniformLocation(program, 'uBaseSize')
+        uCols: gl.getUniformLocation(program, 'uCols'),
+        uMaxPt: gl.getUniformLocation(program, 'uMaxPt')
       };
 
       const atlasTex = createDigitAtlas(gl);
 
       // ============================================================
-      // 3. PEMROSESAN FOTO ACHA + SAMPLING 185.000 ANGKA SUPER HALUS
+      // 3. FILTER BLUR CEPAT (SEPARABLE BOX BLUR O(N)) UNTUK KONTRAS STUDIO
       // ============================================================
-      function smoothstep(edge0, edge1, x) {
-        const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+      function smoothstep(e0, e1, x) {
+        const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
         return t * t * (3 - 2 * t);
       }
 
+      function boxBlur(src, w, h, radius) {
+        const tmp = new Float32Array(w * h);
+        const dst = new Float32Array(w * h);
+        const inv = 1 / (radius * 2 + 1);
+
+        // Horizontal pass
+        for (let y = 0; y < h; y++) {
+          const row = y * w;
+          let sum = src[row] * (radius + 1);
+          for (let i = 1; i <= radius; i++) {
+            sum += src[row + Math.min(w - 1, i)];
+          }
+          for (let x = 0; x < w; x++) {
+            tmp[row + x] = sum * inv;
+            const addX = Math.min(w - 1, x + radius + 1);
+            const subX = Math.max(0, x - radius);
+            sum += src[row + addX] - src[row + subX];
+          }
+        }
+
+        // Vertical pass
+        for (let x = 0; x < w; x++) {
+          let sum = tmp[x] * (radius + 1);
+          for (let i = 1; i <= radius; i++) {
+            sum += tmp[Math.min(h - 1, i) * w + x];
+          }
+          for (let y = 0; y < h; y++) {
+            dst[y * w + x] = sum * inv;
+            const addY = Math.min(h - 1, y + radius + 1);
+            const subY = Math.max(0, y - radius);
+            sum += tmp[addY * w + x] - tmp[subY * w + x];
+          }
+        }
+        return dst;
+      }
+
+      // ============================================================
+      // 4. PEMROSESAN POTRET ACHA + GRID HEKSAGONAL SUPER RAPAT
+      // ============================================================
       function buildParticlesFromImage(img) {
-        // Siapkan kanvas pemrosesan terpusat (wajah + helm Acha persis di tengah)
         const srcW = img.naturalWidth || img.width;
         const srcH = img.naturalHeight || img.height;
 
@@ -299,7 +345,7 @@
         const cropW = Math.round(srcW * (PHOTO_META.cropRight - PHOTO_META.cropLeft));
         const cropH = srcH;
 
-        const targetCropW = 830;
+        const targetCropW = 810;
         const targetCropH = Math.round(targetCropW * (cropH / cropW));
         const padSide = Math.round(targetCropW * PHOTO_META.padSideRatio);
         const padTop = Math.round(targetCropH * PHOTO_META.padTopRatio);
@@ -321,17 +367,16 @@
         const rawLum = new Float32Array(totalPx);
         const maskArr = new Float32Array(totalPx);
 
-        // Hitung luminansi + masking presisi mengikuti siluet helm, wajah, jilbab & tali helm Acha
         for (let y = 0; y < outH; y++) {
+          const row = y * outW;
           for (let x = 0; x < outW; x++) {
-            const idx = y * outW + x;
+            const idx = row + x;
             if (x < padSide || x >= padSide + targetCropW || y < padTop || y >= padTop + targetCropH) {
               rawLum[idx] = 0;
               maskArr[idx] = 0;
               continue;
             }
 
-            // Koordinat ternormalisasi terhadap foto asli (0..1)
             const ox = PHOTO_META.cropLeft + ((x - padSide) / targetCropW) * (PHOTO_META.cropRight - PHOTO_META.cropLeft);
             const oy = (y - padTop) / targetCropH;
 
@@ -339,135 +384,73 @@
             const r = imgData[p4];
             const g = imgData[p4 + 1];
             const b = imgData[p4 + 2];
+            rawLum[idx] = (0.34 * r + 0.54 * g + 0.12 * b) / 255.0;
 
-            // Luminansi hangat agar kulit halus & mata/bibir kontras tajam
-            const lum = (0.34 * r + 0.54 * g + 0.12 * b) / 255.0;
+            // Masking siluet presisi: buang tembok kiri & jalanan kanan, pertahankan 100% wajah + jilbab + helm + tali helm
+            const leftEdge = oy < 0.64
+              ? 0.078 + (oy / 0.64) * 0.138
+              : 0.216 - ((oy - 0.64) / 0.36) * 0.110;
+            const mLeft = smoothstep(leftEdge - 0.012, leftEdge + 0.016, ox);
 
-            // --- Masking latar belakang (menghapus tembok kiri & jalanan kanan, mempertahankan 100% helm + wajah) ---
-            // 1. Batas kiri luar helm (melengkung dari x=0.078 di atas ke x=0.225 di y=0.64, lalu melebar ke bahu)
-            let leftEdge;
-            if (oy < 0.66) {
-              leftEdge = 0.072 + (oy / 0.66) * 0.145;
-            } else {
-              leftEdge = 0.217 - ((oy - 0.66) / 0.34) * 0.105;
-            }
-            const mLeft = smoothstep(leftEdge - 0.014, leftEdge + 0.018, ox);
-
-            // 2. Batas kanan luar helm (di atas y=0.51 adalah jalanan terang mulai x=0.708)
             let mRight;
             if (oy < 0.48) {
-              mRight = 1.0 - smoothstep(0.692, 0.715, ox);
-            } else if (oy < 0.56) {
-              const tShoulder = (oy - 0.48) / 0.08;
-              const cutR = 0.705 + tShoulder * 0.16;
-              mRight = 1.0 - smoothstep(cutR - 0.04, cutR + 0.06, ox);
+              const rEdge = 0.698 - (oy / 0.48) * 0.006;
+              mRight = 1.0 - smoothstep(rEdge - 0.012, rEdge + 0.015, ox);
             } else {
-              // Fading halus di ujung lengan kanan agar menyatu alami ke hitam
-              mRight = 1.0 - smoothstep(0.715, 0.840, ox);
+              mRight = 1.0 - smoothstep(0.685, 0.815, ox);
             }
 
-            // 3. Fading lembut di pinggir bawah & bahu kiri bawah
-            const mBottom = 1.0 - smoothstep(0.83, 1.00, oy);
-            const mTop = smoothstep(0.0, 0.012, oy);
-            const mLeftLow = oy > 0.68 ? smoothstep(0.11, 0.22, ox) : 1.0;
+            const mBottom = 1.0 - smoothstep(0.84, 1.00, oy);
+            const mTop = smoothstep(0.0, 0.015, oy);
+            const mLeftLow = oy > 0.66 ? smoothstep(0.105, 0.210, ox) : 1.0;
 
-            const m = mLeft * mRight * mBottom * mTop * mLeftLow;
-            maskArr[idx] = m;
-            rawLum[idx] = lum;
+            maskArr[idx] = mLeft * mRight * mBottom * mTop * mLeftLow;
           }
         }
 
-        // Unsharp mask halus + penajaman kontras agar bulu mata, pupil, kilau mata, bibir & helm sangat detail
-        const sharpLum = new Float32Array(totalPx);
-        const edgeMap = new Float32Array(totalPx);
+        // Penajaman lokal 2 skala (detail halus mata/bibir + volume 3D pipi/hidung/jilbab)
+        const blurFine = boxBlur(rawLum, outW, outH, 2);
+        const blurMed = boxBlur(rawLum, outW, outH, 14);
 
-        // Titik pusat mata pada kanvas akhir (untuk menjaga pupil tetap hitam pekat & detail ekstra)
+        const finalLum = new Float32Array(totalPx);
         const eyeCx = (padSide + ((PHOTO_META.eyeOrigX - PHOTO_META.cropLeft) / (PHOTO_META.cropRight - PHOTO_META.cropLeft)) * targetCropW) / outW;
         const eyeCy = (padTop + PHOTO_META.eyeOrigY * targetCropH) / outH;
 
         for (let y = 1; y < outH - 1; y++) {
           const row = y * outW;
+          const ny = y / outH;
           for (let x = 1; x < outW - 1; x++) {
             const idx = row + x;
             const m = maskArr[idx];
             if (m < 0.01) {
-              sharpLum[idx] = 0;
-              edgeMap[idx] = 0;
+              finalLum[idx] = 0;
               continue;
             }
 
-            // Blur 3x3 sederhana untuk unsharp mask
-            const avg = (
-              rawLum[idx - outW - 1] + rawLum[idx - outW] + rawLum[idx - outW + 1] +
-              rawLum[idx - 1] + rawLum[idx] + rawLum[idx + 1] +
-              rawLum[idx + outW - 1] + rawLum[idx + outW] + rawLum[idx + outW + 1]
-            ) / 9.0;
+            const l = rawLum[idx];
+            const enhanced = l + 0.78 * (l - blurFine[idx]) + 0.44 * (l - blurMed[idx]);
 
-            let v = rawLum[idx] + 0.55 * (rawLum[idx] - avg);
-            // Normalisasi rentang kontras fotografi
-            v = (v - 0.045) / 0.84;
-            v = Math.max(0, Math.min(1, v));
-            v = Math.pow(v, 0.91);
+            // Kurva kontras potret studio (pupil & bulu mata hitam pekat, kulit & senyum terang tegas)
+            let norm = (enhanced - 0.095) / (0.78 - 0.095);
+            norm = Math.max(0, Math.min(1, norm));
+            const sCurve = norm * norm * (3.0 - 2.0 * norm);
+            const graded = 0.42 * Math.pow(norm, 0.88) + 0.58 * sCurve;
 
-            // Angkat sedikit bagian helm yang gelap agar bentuk helm (kiri & kanan) tetap jelas di latar hitam,
-            // sambil menjaga area mata (pupil & bulu mata) tetap pekat kontras
+            // Angkat tipis bodi helm hitam agar bentuk helm utuh terlihat di latar hitam, sambil jaga mata tetap pekat
             const nx = x / outW;
-            const ny = y / outH;
-            const dxEye = (nx - eyeCx) / 0.21;
-            const dyEye = (ny - (eyeCy + 0.045)) / 0.17;
-            const inEyeZone = Math.exp(-(dxEye * dxEye + dyEye * dyEye) * 1.4);
+            const dxF = (nx - 0.48) / 0.20;
+            const dyF = (ny - 0.30) / 0.26;
+            const inFace = Math.exp(-(dxF * dxF + dyF * dyF) * 1.8);
+            const helmetLift = 0.085 * (1.0 - inFace) * smoothstep(0.35, 0.85, m);
 
-            const helmetLift = 0.075 * (1.0 - inEyeZone) * smoothstep(0.35, 0.85, m);
-
-            // Kilau tepi tipis di kontur luar helm sisi kanan agar lengkungan helm terlihat tegas
+            // Kilau kontur luar tipis di sisi helm
             const gxM = maskArr[idx + 1] - maskArr[idx - 1];
             const gyM = maskArr[idx + outW] - maskArr[idx - outW];
-            const silEdge = Math.min(1, Math.hypot(gxM, gyM) * 3.5);
-            const rimBoost = (ny < 0.62) ? silEdge * 0.24 : 0.0;
+            const rim = Math.min(1.0, Math.hypot(gxM, gyM) * 3.8) * (ny < 0.62 ? 0.25 : 0.0);
 
-            sharpLum[idx] = Math.max(0, Math.min(1, (v + helmetLift + rimBoost) * m));
-
-            // Deteksi tepi Sobel untuk kepadatan angka ekstra di mata, alis, bibir, hidung & gesper helm
-            const gx = -rawLum[idx - outW - 1] + rawLum[idx - outW + 1]
-              - 2 * rawLum[idx - 1] + 2 * rawLum[idx + 1]
-              - rawLum[idx + outW - 1] + rawLum[idx + outW + 1];
-            const gy = -rawLum[idx - outW - 1] - 2 * rawLum[idx - outW] - rawLum[idx - outW + 1]
-              + rawLum[idx + outW - 1] + 2 * rawLum[idx + outW] + rawLum[idx + outW + 1];
-            edgeMap[idx] = Math.min(1.0, Math.hypot(gx, gy) * 1.35) * m;
+            finalLum[idx] = Math.max(0, Math.min(1, (graded + helmetLift + rim) * m));
           }
         }
-
-        // Bangun CDF probabilitas berbobot (Importance Stippling + Prioritas Detail Mata & Tepi)
-        const cdf = new Float64Array(totalPx);
-        let acc = 0;
-        for (let y = 0; y < outH; y++) {
-          const ny = y / outH;
-          const row = y * outW;
-          for (let x = 0; x < outW; x++) {
-            const idx = row + x;
-            const l = sharpLum[idx];
-            if (l > 0.025) {
-              const nx = x / outW;
-              // Prioritas kepadatan ekstra di area mata agar saat zoom 4.4x detail iris & bulu mata sangat tajam
-              const ex = (nx - eyeCx) / 0.19;
-              const ey = (ny - eyeCy) / 0.12;
-              const eyeBoost = (ex * ex + ey * ey < 1.25) ? 0.55 : 0.0;
-
-              const w = Math.pow(l, 1.10) + 0.58 * edgeMap[idx] * smoothstep(0.03, 0.22, l) + eyeBoost * Math.pow(l, 0.85);
-              acc += w;
-            }
-            cdf[idx] = acc;
-          }
-        }
-
-        // Jumlah angka mikro: super padat namun mulus 60 FPS
-        const isMobile = Math.min(window.innerWidth, window.innerHeight) < 720;
-        const count = isMobile ? 130000 : 185000;
-
-        const targets = new Float32Array(count * 2);
-        const lums = new Float32Array(count);
-        const digits = new Float32Array(count);
-        const rands = new Float32Array(count * 3);
 
         // PRNG cepat & deterministik (Mulberry32)
         let seed = 18112004;
@@ -479,56 +462,106 @@
           return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
         }
 
-        for (let i = 0; i < count; i++) {
-          // Binary search pada CDF untuk titik piksel berbobot
-          const u = rand() * acc;
-          let lo = 0;
-          let hi = totalPx - 1;
-          while (lo < hi) {
-            const mid = (lo + hi) >>> 1;
-            if (cdf[mid] < u) lo = mid + 1;
-            else hi = mid;
+        // Grid heksagonal super rapat tanpa celah acak
+        const isMobile = Math.min(window.innerWidth, window.innerHeight) < 700;
+        const cols = isMobile ? 310 : 410;
+        const imgAspect = outW / outH;
+        const dx = 1.0 / cols;
+        const dy = dx * 0.8660254 * imgAspect;
+        const rows = Math.ceil(1.0 / dy);
+
+        const maxCapacity = Math.ceil(cols * rows * 1.55);
+        const tmpTargets = new Float32Array(maxCapacity * 2);
+        const tmpLums = new Float32Array(maxCapacity);
+        const tmpDigits = new Float32Array(maxCapacity);
+        const tmpRands = new Float32Array(maxCapacity * 3);
+        let count = 0;
+
+        function sampleBilinear(nx, ny) {
+          const fx = Math.max(0, Math.min(outW - 1.001, nx * (outW - 1)));
+          const fy = Math.max(0, Math.min(outH - 1.001, ny * (outH - 1)));
+          const x0 = fx | 0;
+          const y0 = fy | 0;
+          const tx = fx - x0;
+          const ty = fy - y0;
+          const i00 = y0 * outW + x0;
+          const a = finalLum[i00] * (1 - tx) + finalLum[i00 + 1] * tx;
+          const b = finalLum[i00 + outW] * (1 - tx) + finalLum[i00 + outW + 1] * tx;
+          return a * (1 - ty) + b * ty;
+        }
+
+        function pushDigit(nx, ny, lumVal) {
+          if (count >= maxCapacity) return;
+          tmpTargets[count * 2] = nx;
+          tmpTargets[count * 2 + 1] = ny;
+          tmpLums[count] = lumVal;
+          tmpDigits[count] = Math.floor(rand() * 10);
+          tmpRands[count * 3] = rand();
+          tmpRands[count * 3 + 1] = rand();
+          tmpRands[count * 3 + 2] = rand();
+          count++;
+        }
+
+        for (let r = 0; r < rows; r++) {
+          const xOffset = (r & 1) ? dx * 0.5 : 0.0;
+          const baseY = (r + 0.5) * dy;
+          if (baseY > 1.0) break;
+
+          for (let c = 0; c < cols; c++) {
+            const baseX = (c + 0.5) * dx + xOffset;
+            if (baseX > 1.0) continue;
+
+            // Jitter kecil organik (±26% sel): tekstur stipple alami tanpa bikin lubang
+            const jx = Math.max(0, Math.min(1, baseX + (rand() - 0.5) * dx * 0.52));
+            const jy = Math.max(0, Math.min(1, baseY + (rand() - 0.5) * dy * 0.52));
+            const lumVal = sampleBilinear(jx, jy);
+
+            if (lumVal < 0.032) continue;
+
+            // Di bayangan sangat gelap, penjarangan halus agar pupil & kontur gelap terasa dalam
+            if (lumVal < 0.20) {
+              const keepProb = smoothstep(0.032, 0.20, lumVal);
+              if (rand() > keepProb) continue;
+            }
+
+            pushDigit(jx, jy, lumVal);
+
+            // Lapisan selipan mikro khusus di area kulit/mata/hijab terang agar makin padat bercahaya
+            if (lumVal > 0.52 && rand() < smoothstep(0.52, 0.88, lumVal) * 0.58) {
+              const sx = Math.max(0, Math.min(1, baseX + dx * 0.5 + (rand() - 0.5) * dx * 0.35));
+              const sy = Math.max(0, Math.min(1, baseY + dy * 0.5 + (rand() - 0.5) * dy * 0.35));
+              const sLum = sampleBilinear(sx, sy);
+              if (sLum > 0.45) {
+                pushDigit(sx, sy, sLum);
+              }
+            }
           }
-
-          const py = Math.floor(lo / outW);
-          const px = lo - py * outW;
-
-          // Sub-pixel jitter agar pola stipple alami (tidak kotak-kotak kaku)
-          const jx = (px + rand()) / outW;
-          const jy = (py + rand()) / outH;
-
-          targets[i * 2] = jx;
-          targets[i * 2 + 1] = jy;
-          lums[i] = sharpLum[lo];
-          digits[i] = Math.floor(rand() * 10);
-          rands[i * 3] = rand();
-          rands[i * 3 + 1] = rand();
-          rands[i * 3 + 2] = rand();
         }
 
         return {
           count,
-          targets,
-          lums,
-          digits,
-          rands,
-          imgAspect: outW / outH,
+          cols,
+          targets: tmpTargets.subarray(0, count * 2),
+          lums: tmpLums.subarray(0, count),
+          digits: tmpDigits.subarray(0, count),
+          rands: tmpRands.subarray(0, count * 3),
+          imgAspect,
           eyeCx,
           eyeCy
         };
       }
 
       // ============================================================
-      // 4. LOOP ANIMASI UTAMA (SINKRON DENGAN TIMELINE VIDEO 23 DETIK)
+      // 5. LOOP RENDER 60 FPS + ZOOM SINEMATIK KE MATA ACHA
       // ============================================================
       let particleCount = 0;
-      let imgAspect = 920 / 638;
-      let eyeFocus = { x: 0.54, y: 0.145 };
+      let gridCols = 410;
+      let imgAspect = 900 / 630;
+      let eyeFocus = { x: 0.545, y: 0.135 };
       let startTime = 0;
       let rafId = null;
-
-      // Kontrol opsional (scroll / pinch zoom bebas setelah selesai, klik/tap untuk ulang)
       let manualZoom = 1.0;
+      let buffers = null;
 
       function createBuf(data) {
         const b = gl.createBuffer();
@@ -536,8 +569,6 @@
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
         return b;
       }
-
-      let buffers = null;
 
       function resize() {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -556,6 +587,7 @@
       function startAnimation(data) {
         fallbackEl.style.display = 'none';
         particleCount = data.count;
+        gridCols = data.cols;
         imgAspect = data.imgAspect;
         eyeFocus = { x: data.eyeCx, y: data.eyeCy };
 
@@ -607,31 +639,25 @@
 
       function renderFrame(now) {
         rafId = requestAnimationFrame(renderFrame);
-        const t = (now - startTime) * 0.001; // detik
+        const t = (now - startTime) * 0.001;
 
-        // Timeline Zoom Sinematik (identik dengan video detik 00:05.8 - 00:22.5)
-        // 0.0s - 5.6s : Full potret (wajah, jilbab & seluruh helm) zoom 1.0x
-        // 5.6s - 22.5s: Zoom pelan, halus & konsisten langsung menuju kedua mata Acha
+        // 0.0s - 5.6s : Potret penuh (wajah, senyum, jilbab & seluruh helm) jelas 1.0x
+        // 5.6s - 22.5s: Zoom pelan dan mulus langsung ke kedua mata Acha
         const zoomStart = 5.6;
         const zoomEnd = 22.5;
         const zRaw = Math.max(0, Math.min(1, (t - zoomStart) / (zoomEnd - zoomStart)));
-        // Kurva halus: mulai sangat lembut, mengalir stabil, lalu melambat manis di ujung
         const zEase = zRaw * zRaw * (3 - 2 * zRaw);
 
         const isPortrait = window.innerHeight > window.innerWidth;
-        const maxZoom = isPortrait ? 3.55 : 4.25;
+        const maxZoom = isPortrait ? 3.85 : 4.75;
         const autoZoom = Math.pow(maxZoom, zEase);
         const finalZoom = autoZoom * manualZoom;
 
-        // Fokus kamera bergeser mulus dari tengah potret (0.5, 0.5) tepat ke tengah kedua mata
         const panEase = smoothstep(0.0, 0.85, zRaw);
         const focusX = 0.5 + (eyeFocus.x - 0.5) * panEase;
         const focusY = 0.5 + (eyeFocus.y - 0.5) * panEase;
 
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        // Ukuran angka mikroskopis di 1.0x (~2.15px CSS di layar 1080p) agar detail wajah super tajam
-        const minSide = Math.min(window.innerWidth, window.innerHeight);
-        const baseSize = Math.max(1.55, Math.min(2.45, minSide * 0.00245));
 
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.useProgram(program);
@@ -641,12 +667,13 @@
         gl.uniform1f(loc.uImgAspect, imgAspect);
         gl.uniform1f(loc.uZoom, finalZoom);
         gl.uniform2f(loc.uFocus, focusX, focusY);
-        gl.uniform1f(loc.uBaseSize, baseSize);
+        gl.uniform1f(loc.uCols, gridCols);
+        gl.uniform1f(loc.uMaxPt, maxSupportedPt);
 
         gl.drawArrays(gl.POINTS, 0, particleCount);
       }
 
-      // Klik/Tap layar atau tekan Spasi/R untuk memutar ulang animasi dari awal
+      // Klik / tap layar atau tekan Spasi/R untuk memutar ulang animasi dari awal
       canvas.addEventListener('click', () => {
         if (!buffers) return;
         manualZoom = 1.0;
@@ -660,7 +687,6 @@
         }
       });
 
-      // Scroll mouse untuk memperbesar/memperkecil manual jika ingin melihat angka lebih dekat
       canvas.addEventListener('wheel', (e) => {
         if (!buffers) return;
         e.preventDefault();
@@ -669,9 +695,9 @@
       }, { passive: false });
 
       // ============================================================
-      // 5. MUAT OTOMATIS acha.jpg SAAT HALAMAN DIBUKA
+      // 6. MUAT OTOMATIS FOTO ACHA DENGAN FALLBACK NAMA FILE
       // ============================================================
-      function loadPortrait(src) {
+      function loadImageFromSrc(src, onFail) {
         const img = new Image();
         img.crossOrigin = 'anonymous';
         img.onload = () => {
@@ -679,14 +705,23 @@
             const data = buildParticlesFromImage(img);
             startAnimation(data);
           } catch (err) {
-            // Biasanya terjadi jika dibuka langsung lewat file:// (kebijakan keamanan browser)
-            fallbackEl.style.display = 'flex';
+            if (onFail) onFail();
+            else fallbackEl.style.display = 'flex';
           }
         };
         img.onerror = () => {
-          fallbackEl.style.display = 'flex';
+          if (onFail) onFail();
+          else fallbackEl.style.display = 'flex';
         };
         img.src = src;
+      }
+
+      function tryCandidates(index) {
+        if (index >= IMAGE_CANDIDATES.length) {
+          fallbackEl.style.display = 'flex';
+          return;
+        }
+        loadImageFromSrc(encodeURI(IMAGE_CANDIDATES[index]), () => tryCandidates(index + 1));
       }
 
       fallbackEl.addEventListener('click', () => fileInput.click());
@@ -694,11 +729,11 @@
         const file = e.target.files && e.target.files[0];
         if (!file) return;
         const reader = new FileReader();
-        reader.onload = (ev) => loadPortrait(ev.target.result);
+        reader.onload = (ev) => loadImageFromSrc(ev.target.result);
         reader.readAsDataURL(file);
       });
 
-      loadPortrait(IMAGE_FILENAME);
+      tryCandidates(0);
     })();
   </script>
 </body>
