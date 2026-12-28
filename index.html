@@ -102,7 +102,7 @@
       const maxSupportedPt = Math.min(pointRange[1], 128);
 
       // ============================================================
-      // 1. ATLAS ANGKA 0-9 RAMPING & TAJAM (DENGAN RUANG HITAM TEGAS)
+      // 1. ATLAS ANGKA 0-9 SEIMBANG & TAJAM (TITIK TENGAH IDEAL)
       // ============================================================
       function createDigitAtlas(glCtx) {
         const size = 1024;
@@ -121,10 +121,15 @@
         for (let i = 0; i < 10; i++) {
           tctx.clearRect(0, 0, cell, cell);
           tctx.fillStyle = '#ffffff';
+          tctx.strokeStyle = '#ffffff';
+          tctx.lineJoin = 'round';
           tctx.textAlign = 'center';
           tctx.textBaseline = 'middle';
-          // Bobot sedang (600) tanpa stroke tambahan agar garis angka ramping & bersih
-          tctx.font = '600 198px "SF Mono", "JetBrains Mono", Consolas, Menlo, "Courier New", monospace';
+          tctx.font = '600 202px "SF Mono", "JetBrains Mono", Consolas, Menlo, "Courier New", monospace';
+
+          // Garis tipis agar angka 1 & 7 tidak terlalu kurus tanpa bikin tebal berlebih
+          tctx.lineWidth = (i === 1 || i === 7) ? 5 : 2;
+          tctx.strokeText(String(i), cell * 0.5, cell * 0.52);
           tctx.fillText(String(i), cell * 0.5, cell * 0.52);
 
           const imgData = tctx.getImageData(0, 0, cell, cell).data;
@@ -146,9 +151,9 @@
           if (maxX >= minX && maxY >= minY) {
             const bw = maxX - minX + 1;
             const bh = maxY - minY + 1;
-            // Margin napas di sekeliling angka (164x188 di dalam 256x256) supaya selalu terpisah
-            const dstW = 164;
-            const dstH = 188;
+            // Margin napas pas (176x198 di dalam 256x256)
+            const dstW = 176;
+            const dstH = 198;
             const dstX = col * cell + (cell - dstW) * 0.5;
             const dstY = rowIdx * cell + (cell - dstH) * 0.5;
             ctx.drawImage(tmp, minX, minY, bw, bh, dstX, dstY, dstW, dstH);
@@ -168,7 +173,7 @@
       }
 
       // ============================================================
-      // 2. SHADER WEBGL — STIPPLE ANGKA TERPISAH & OPENING C2-SMOOTH
+      // 2. SHADER WEBGL — RAPAT PAS & OPENING C2-SMOOTH
       // ============================================================
       const VERT_SRC = `
         precision highp float;
@@ -257,28 +262,27 @@
           float canFlip = step(0.92, aRand.x);
           vDigit = mod(aDigit + canFlip * flipTick, 10.0);
 
-          // Ukuran titik LEBIH KECIL dari jarak antar-sel (0.92x -> 1.04x)
-          // Menjamin setiap butiran/angka punya celah hitam tegas dan TIDAK menyatu jadi gambar
+          // Skala titik pas: sedikit lebih rapat (1.06x -> 1.12x) namun pori hitam tetap jelas
           float cellPx = portraitPxW / uCols;
           float zoomMix = smoothstep(1.50, 3.80, uZoom);
-          float sizeFactor = mix(0.92, 1.04, zoomMix) * uSizeMul;
-          float sizeJitter = 0.84 + 0.30 * aRand.z;
-          float lumSize = 0.84 + 0.28 * aLum;
+          float sizeFactor = mix(1.06, 1.12, zoomMix) * uSizeMul;
+          float sizeJitter = 0.85 + 0.28 * aRand.z;
+          float lumSize = 0.86 + 0.26 * aLum;
           float settleScale = 0.86 + 0.14 * ease;
           float ptSize = cellPx * sizeFactor * sizeJitter * lumSize * settleScale;
-          gl_PointSize = clamp(ptSize, 1.25, uMaxPt);
+          gl_PointSize = clamp(ptSize, 1.30, uMaxPt);
 
           // Palet monokrom krem-champagne hangat identik dengan video referensi
-          vec3 colDim  = vec3(0.58, 0.49, 0.45);
-          vec3 colMid  = vec3(0.84, 0.74, 0.69);
-          vec3 colHigh = vec3(0.99, 0.93, 0.88);
+          vec3 colDim  = vec3(0.60, 0.51, 0.46);
+          vec3 colMid  = vec3(0.85, 0.75, 0.70);
+          vec3 colHigh = vec3(0.99, 0.94, 0.89);
           vec3 col = aLum < 0.5
             ? mix(colDim, colMid, aLum * 2.0)
             : mix(colMid, colHigh, (aLum - 0.5) * 2.0);
 
           float twinkle = 0.94 + 0.06 * sin(uTime * 2.3 + aRand.y * 42.0);
           vColor = col * (0.93 + 0.07 * ease) * twinkle;
-          vAlpha = fadeIn * (0.68 + 0.32 * aLum) * (0.76 + 0.24 * ease);
+          vAlpha = fadeIn * (0.70 + 0.30 * aLum) * (0.76 + 0.24 * ease);
         }
       `;
 
@@ -299,10 +303,10 @@
           vec2 uv = (vec2(colIdx, rowIdx) + gl_PointCoord * 0.92 + 0.04) * 0.25;
           float rawG = texture2D(uAtlas, uv).a;
 
-          // Murni garis angka tipis tajam — tanpa bloat/penguat berlebih
+          // Murni bentuk angka tajam tanpa blur/softDisc
           float crispMix = smoothstep(1.50, 3.00, uZoom);
-          float gFar  = clamp(rawG * 1.45, 0.0, 1.0);
-          float gNear = smoothstep(0.16, 0.54, rawG);
+          float gFar  = clamp(rawG * 1.68, 0.0, 1.0);
+          float gNear = smoothstep(0.15, 0.55, rawG);
           float g = mix(gFar, gNear, crispMix);
 
           if (g < 0.09) discard;
@@ -394,8 +398,8 @@
       }
 
       // ============================================================
-      // 4. BLUE-NOISE STIPPLING BERPORI (MAX KEPADATAN 56%)
-      //    Tekstur butiran angka terpisah jelas seperti di video referensi
+      // 4. BLUE-NOISE STIPPLING (GRID 600/460, MAX KEPADATAN 68%)
+      //    Lebih rapat & detail, tetap berbutir jutaan angka tajam
       // ============================================================
       function buildParticlesFromImage(img) {
         const srcW = img.naturalWidth || img.width;
@@ -405,9 +409,8 @@
         const cropW = Math.round(srcW * (PHOTO_META.cropRight - PHOTO_META.cropLeft));
         const cropH = srcH;
 
-        // Skala grid ideal agar jarak antar-piksel angka selalu terlihat tajam di layar
         const isMobile = Math.min(window.innerWidth, window.innerHeight) < 700;
-        const outW = isMobile ? 390 : 500;
+        const outW = isMobile ? 460 : 600;
         const padSide = Math.round(outW * PHOTO_META.padSideRatio);
         const targetCropW = outW - padSide * 2;
         const targetCropH = Math.round(targetCropW * (cropH / cropW));
@@ -469,7 +472,7 @@
         }
 
         const blurFine = boxBlur(rawLum, outW, outH, 1);
-        const blurMed = boxBlur(rawLum, outW, outH, 9);
+        const blurMed = boxBlur(rawLum, outW, outH, 10);
 
         const finalLum = new Float32Array(totalPx);
         const errBuf = new Float32Array(totalPx);
@@ -508,8 +511,8 @@
 
             const val = Math.max(0, Math.min(1, (graded + helmetLift + rim) * m));
             finalLum[idx] = val;
-            // Kepadatan maksimal 56% supaya selalu ada ruang hitam mikro di antara setiap angka
-            errBuf[idx] = val * 0.56;
+            // Kepadatan maksimal 68% — seimbang antara detail wajah jelas & tekstur butiran angka
+            errBuf[idx] = val * 0.68;
           }
         }
 
@@ -522,7 +525,7 @@
           return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
         }
 
-        const maxCapacity = Math.ceil(totalPx * 0.45);
+        const maxCapacity = Math.ceil(totalPx * 0.50);
         const tmpTargets = new Float32Array(maxCapacity * 2);
         const tmpLums = new Float32Array(maxCapacity);
         const tmpDigits = new Float32Array(maxCapacity);
@@ -546,9 +549,8 @@
             const newVal = oldVal >= threshold ? 1.0 : 0.0;
 
             if (newVal > 0.5 && count < maxCapacity) {
-              // Jitter organik ±42% sel agar murni tekstur stipple tanpa garis kotak
-              const jx = (x + 0.5 + (rand() - 0.5) * 0.84) / outW;
-              const jy = (y + 0.5 + (rand() - 0.5) * 0.84) / outH;
+              const jx = (x + 0.5 + (rand() - 0.5) * 0.80) / outW;
+              const jy = (y + 0.5 + (rand() - 0.5) * 0.80) / outH;
               tmpTargets[count * 2] = Math.max(0, Math.min(1, jx));
               tmpTargets[count * 2 + 1] = Math.max(0, Math.min(1, jy));
               tmpLums[count] = Math.max(0.14, finalLum[idx]);
@@ -595,8 +597,8 @@
       // 5. LOOP RENDER 60 FPS + ZOOM SINEMATIK KE MATA ACHA
       // ============================================================
       let particleCount = 0;
-      let gridCols = 500;
-      let imgAspect = 500 / 350;
+      let gridCols = 600;
+      let imgAspect = 600 / 420;
       let eyeFocus = { x: 0.545, y: 0.135 };
       let animTime = 0;
       let lastNow = 0;
@@ -710,7 +712,7 @@
         // 6.0s - 23.5s: Zoom pelan dan mulus ke kedua mata Acha hingga angka 0-9 terbaca jelas
         const zEase = smootherstep(6.0, 23.5, t);
         const isPortrait = window.innerHeight > window.innerWidth;
-        const maxZoom = isPortrait ? 4.80 : 5.40;
+        const maxZoom = isPortrait ? 5.00 : 5.60;
         const autoZoom = introBreathe * Math.pow(maxZoom, zEase);
         const finalZoom = autoZoom * manualZoom;
 
@@ -733,7 +735,7 @@
       }
 
       // Klik / tap layar atau tekan Spasi/R untuk ulang animasi
-      // Tombol [ / ] di keyboard bisa dipakai untuk mengatur ukuran angka secara langsung jika perlu
+      // Tombol [ / ] atau - / + di keyboard untuk menyesuaikan ukuran angka secara live
       canvas.addEventListener('click', () => {
         if (!buffers) return;
         resetTimeline();
