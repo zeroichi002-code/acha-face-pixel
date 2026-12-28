@@ -72,9 +72,9 @@
       const PHOTO_META = {
         cropLeft: 0.015,
         cropRight: 0.825,
-        padTopRatio: 0.060,
-        padBottomRatio: 0.055,
-        padSideRatio: 0.055,
+        padTopRatio: 0.055,
+        padBottomRatio: 0.050,
+        padSideRatio: 0.050,
         eyeOrigX: 0.461,
         eyeOrigY: 0.091
       };
@@ -102,12 +102,11 @@
       const maxSupportedPt = Math.min(pointRange[1], 128);
 
       // ============================================================
-      // 1. ATLAS ANGKA 0-9 TERNORMALISASI (PENUH ~85% x 88% SEL)
-      //    Menghilangkan efek lubang akibat angka kurus seperti 1 & 7
+      // 1. ATLAS ANGKA 0-9 TAJAM & SEIMBANG (BERSIH TANPA BLUR)
       // ============================================================
       function createDigitAtlas(glCtx) {
         const size = 1024;
-        const cell = size / 4; // 256x256 per sel
+        const cell = size / 4; // 256x256 per angka
         const c = document.createElement('canvas');
         c.width = size;
         c.height = size;
@@ -126,15 +125,14 @@
           tctx.lineJoin = 'round';
           tctx.textAlign = 'center';
           tctx.textBaseline = 'middle';
-          tctx.font = '900 220px "SF Mono", "JetBrains Mono", Consolas, Menlo, "Courier New", monospace';
+          tctx.font = '700 205px "SF Mono", "JetBrains Mono", Consolas, Menlo, "Courier New", monospace';
 
-          // Bobot garis diseimbangkan agar tiap digit punya kepadatan visual merata
-          const extraStroke = (i === 1 || i === 7) ? 14 : (i === 2 || i === 3 || i === 4 ? 8 : 5);
+          // Garis tipis tambahan hanya untuk menyeimbangkan bobot angka 1 & 7
+          const extraStroke = (i === 1 || i === 7) ? 7 : 3;
           tctx.lineWidth = extraStroke;
           tctx.strokeText(String(i), cell * 0.5, cell * 0.52);
           tctx.fillText(String(i), cell * 0.5, cell * 0.52);
 
-          // Potong bounding box asli lalu skalakan penuh ke tengah sel (aman dari bleed)
           const imgData = tctx.getImageData(0, 0, cell, cell).data;
           let minX = cell, minY = cell, maxX = -1, maxY = -1;
           for (let y = 0; y < cell; y++) {
@@ -154,8 +152,8 @@
           if (maxX >= minX && maxY >= minY) {
             const bw = maxX - minX + 1;
             const bh = maxY - minY + 1;
-            const dstW = 214;
-            const dstH = 224;
+            const dstW = 192;
+            const dstH = 212;
             const dstX = col * cell + (cell - dstW) * 0.5;
             const dstY = rowIdx * cell + (cell - dstH) * 0.5;
             ctx.drawImage(tmp, minX, minY, bw, bh, dstX, dstY, dstW, dstH);
@@ -175,7 +173,7 @@
       }
 
       // ============================================================
-      // 2. SHADER WEBGL — ULTRA-RAPAT, MULUS & OPENING C2-SMOOTH
+      // 2. SHADER WEBGL — PURE CRISP MICRO-STIPPLE NUMBERS (NO BLUR)
       // ============================================================
       const VERT_SRC = `
         precision highp float;
@@ -187,7 +185,6 @@
 
         uniform float uTime;
         uniform vec2 uResolution;
-        uniform float uDpr;
         uniform float uImgAspect;
         uniform float uZoom;
         uniform vec2 uFocus;
@@ -197,8 +194,6 @@
         varying float vDigit;
         varying vec3 vColor;
         varying float vAlpha;
-        varying float vDisperse;
-        varying float vLum;
 
         float smootherstep(float x) {
           float t = clamp(x, 0.0, 1.0);
@@ -206,13 +201,13 @@
         }
 
         void main() {
-          // 1. Kemunculan bertahap lembut dari hitam pekat (0.0s - 2.1s)
-          float appearDelay = (1.0 - aTarget.x) * 0.42 + aRand.x * 0.62;
-          float fadeIn = smootherstep((uTime - appearDelay) / 1.15);
+          // 1. Kemunculan bertahap lembut dari hitam pekat (0.0s - 2.0s)
+          float appearDelay = (1.0 - aTarget.x) * 0.42 + aRand.x * 0.58;
+          float fadeIn = smootherstep((uTime - appearDelay) / 1.10);
 
-          // 2. Gelombang sapuan kanan -> kiri yang sangat mulus (1.1s - 5.1s)
-          float sweepStart = 1.10 + (1.0 - aTarget.x) * 1.75 + (aRand.x - 0.5) * 0.48;
-          float lockDur = 1.85 + aRand.y * 0.55;
+          // 2. Sapuan gelombang mulus kanan -> kiri mengunci ke wajah & helm (1.1s - 5.0s)
+          float sweepStart = 1.05 + (1.0 - aTarget.x) * 1.75 + (aRand.x - 0.5) * 0.46;
+          float lockDur = 1.80 + aRand.y * 0.55;
           float prog = clamp((uTime - sweepStart) / lockDur, 0.0, 1.0);
 
           float biased = 1.0 - pow(max(1.0 - prog, 0.0001), 1.45);
@@ -220,15 +215,15 @@
           float disperse = 1.0 - ease;
           float dSmooth = disperse * disperse * (3.0 - 2.0 * disperse);
 
-          // 3. Arus fluida pelan & organik meluncur melengkung ke wajah
-          float tf = uTime * 0.78;
-          float wave1 = sin(aTarget.y * 9.0 + aTarget.x * 5.0 - tf * 1.30 + aRand.x * 2.2);
-          float wave2 = cos(aTarget.x * 8.2 - aTarget.y * 6.5 + tf * 1.02 + aRand.y * 2.8);
-          float ang = aRand.z * 6.2831853 + tf * 0.42 + wave1 * 1.12;
-          float rad = (0.08 + 0.28 * aRand.y) * (0.76 + 0.24 * sin(tf * 0.85 + aRand.x * 6.28318));
+          // 3. Arus gelombang partikel organik seperti aliran pasir/sutra
+          float tf = uTime * 0.80;
+          float wave1 = sin(aTarget.y * 9.5 + aTarget.x * 5.2 - tf * 1.32 + aRand.x * 2.2);
+          float wave2 = cos(aTarget.x * 8.5 - aTarget.y * 6.5 + tf * 1.05 + aRand.y * 2.8);
+          float ang = aRand.z * 6.2831853 + tf * 0.44 + wave1 * 1.15;
+          float rad = (0.08 + 0.28 * aRand.y) * (0.75 + 0.25 * sin(tf * 0.85 + aRand.x * 6.28318));
 
           vec2 drift = vec2(
-            cos(ang) * rad + wave1 * 0.10 - 0.11 * disperse,
+            cos(ang) * rad + wave1 * 0.10 - 0.12 * disperse,
             sin(ang) * rad * 0.82 + wave2 * 0.08
           );
 
@@ -242,7 +237,7 @@
 
           vec2 pos = aTarget + curvedDrift * (dSmooth * 0.84 + disperse * 0.16);
 
-          // 4. Proyeksi kamera & lebar sel fisik
+          // 4. Proyeksi kamera presisi
           float viewAspect = uResolution.x / uResolution.y;
           vec2 rel = pos - uFocus;
           float scaleX;
@@ -261,42 +256,32 @@
           vec2 ndc = vec2(rel.x * scaleX, -rel.y * scaleY);
           gl_Position = vec4(ndc, 0.0, 1.0);
 
-          float flipTick = floor(uTime * 1.45 + aRand.z * 90.0);
-          float canFlip = step(0.93, aRand.x);
+          // Sebagian kecil angka berkedip/berubah halus perlahan
+          float flipTick = floor(uTime * 1.5 + aRand.z * 90.0);
+          float canFlip = step(0.92, aRand.x);
           vDigit = mod(aDigit + canFlip * flipTick, 10.0);
 
-          // Faktor ukuran adaptif terhadap uZoom:
-          // - 1.0x: faktor 1.92 -> partikel bertumpuk rapat (0% bolong di seluruh wajah & helm)
-          // - Zoom dekat ke mata: merapat rapi ke 1.38 agar angka 0-9 tetap tajam terbaca
+          // Ukuran mikro tajam (TIDAK tumpang tindih berlebihan agar tekstur jutaan piksel tetap nyata!)
           float cellPx = portraitPxW / uCols;
-          float zoomTight = smoothstep(1.50, 3.20, uZoom);
-          float sizeFactor = mix(1.92, 1.38, zoomTight);
-          float sizeJitter = 0.93 + 0.14 * aRand.z;
-          float lumSize = mix(1.0 + 0.08 * aLum, 0.95 + 0.20 * pow(max(aLum, 0.0001), 0.72), zoomTight);
-          float settleScale = 0.84 + 0.16 * ease;
+          float zoomTight = smoothstep(1.60, 3.60, uZoom);
+          float sizeFactor = mix(1.34, 1.22, zoomTight);
+          float sizeJitter = 0.86 + 0.28 * aRand.z;
+          float lumSize = 0.88 + 0.24 * aLum;
+          float settleScale = 0.85 + 0.15 * ease;
           float ptSize = cellPx * sizeFactor * sizeJitter * lumSize * settleScale;
-          gl_PointSize = clamp(ptSize, 2.0 * uDpr, uMaxPt);
+          gl_PointSize = clamp(ptSize, 1.35, uMaxPt);
 
-          // Palet monokrom krem hangat selaras dengan warna di video
-          vec3 colBlack  = vec3(0.06, 0.04, 0.03);
-          vec3 colShadow = vec3(0.32, 0.26, 0.22);
-          vec3 colMid    = vec3(0.76, 0.66, 0.58);
-          vec3 colHigh   = vec3(0.98, 0.93, 0.86);
+          // Warna krem-putih hangat berkontras tinggi di atas hitam pekat (seperti video)
+          vec3 colWarmDim  = vec3(0.66, 0.57, 0.49);
+          vec3 colWarmMid  = vec3(0.87, 0.79, 0.71);
+          vec3 colWarmHigh = vec3(1.00, 0.96, 0.91);
+          vec3 col = aLum < 0.5
+            ? mix(colWarmDim, colWarmMid, aLum * 2.0)
+            : mix(colWarmMid, colWarmHigh, (aLum - 0.5) * 2.0);
 
-          vec3 col;
-          if (aLum < 0.20) {
-            col = mix(colBlack, colShadow, aLum / 0.20);
-          } else if (aLum < 0.62) {
-            col = mix(colShadow, colMid, (aLum - 0.20) / 0.42);
-          } else {
-            col = mix(colMid, colHigh, (aLum - 0.62) / 0.38);
-          }
-
-          float twinkle = 0.97 + 0.03 * sin(uTime * 2.1 + aRand.y * 38.0);
-          vColor = col * (0.94 + 0.06 * ease) * twinkle;
-          vAlpha = fadeIn * mix(0.62, 0.98, smoothstep(0.02, 0.24, aLum)) * (0.72 + 0.28 * ease);
-          vDisperse = disperse;
-          vLum = aLum;
+          float twinkle = 0.94 + 0.06 * sin(uTime * 2.3 + aRand.y * 42.0);
+          vColor = col * (0.93 + 0.07 * ease) * twinkle;
+          vAlpha = fadeIn * (0.72 + 0.28 * aLum) * (0.75 + 0.25 * ease);
         }
       `;
 
@@ -309,38 +294,23 @@
         varying float vDigit;
         varying vec3 vColor;
         varying float vAlpha;
-        varying float vDisperse;
-        varying float vLum;
 
         void main() {
-          vec2 pc = gl_PointCoord;
           float idx = floor(vDigit + 0.5);
           float colIdx = mod(idx, 4.0);
           float rowIdx = floor(idx / 4.0);
-          vec2 uv = (vec2(colIdx, rowIdx) + pc * 0.92 + 0.04) * 0.25;
+          vec2 uv = (vec2(colIdx, rowIdx) + gl_PointCoord * 0.92 + 0.04) * 0.25;
           float rawG = texture2D(uAtlas, uv).a;
 
-          // Pengisi mikro Gaussian lembut agar tampilan penuh 100% rapat tanpa lubang hitam
-          vec2 d = pc - 0.5;
-          float r2 = dot(d, d);
-          float softDisc = exp(-r2 * 4.2);
+          // Murni bentuk angka tajam — TANPA softDisc buram!
+          // 1.0x: butiran mikro tajam | zoom > 1.8x: angka 0-9 terbaca sangat jelas
+          float crispMix = smoothstep(1.50, 3.00, uZoom);
+          float gFar  = clamp(rawG * 2.20, 0.0, 1.0);
+          float gNear = smoothstep(0.14, 0.58, rawG);
+          float g = mix(gFar, gNear, crispMix);
 
-          // Konsisten di semua resolusi & DPR:
-          // - Tampilan penuh (uZoom <= 1.55): mulus & penuh (pengisi mikro aktif)
-          // - Saat zoom mendekat (uZoom >= 3.15): angka 0-9 tampil super tajam
-          float crispMix = smoothstep(1.55, 3.15, uZoom) * (1.0 - vDisperse * 0.50);
-
-          float gFull = clamp(rawG * 1.95, 0.0, 1.0);
-          float gTight = smoothstep(0.06, 0.52, rawG);
-          float gShape = mix(gFull, gTight, crispMix);
-
-          float fillWeight = (1.0 - crispMix * 0.90) * (1.0 - vDisperse * 0.72);
-          float fillAmt = softDisc * (0.78 + 0.18 * vLum) * fillWeight;
-
-          float shapeAlpha = max(gShape, fillAmt);
-          if (shapeAlpha < 0.025) discard;
-
-          gl_FragColor = vec4(vColor, shapeAlpha * vAlpha);
+          if (g < 0.08) discard;
+          gl_FragColor = vec4(vColor, g * vAlpha);
         }
       `;
 
@@ -370,7 +340,6 @@
         uAtlas: gl.getUniformLocation(program, 'uAtlas'),
         uTime: gl.getUniformLocation(program, 'uTime'),
         uResolution: gl.getUniformLocation(program, 'uResolution'),
-        uDpr: gl.getUniformLocation(program, 'uDpr'),
         uImgAspect: gl.getUniformLocation(program, 'uImgAspect'),
         uZoom: gl.getUniformLocation(program, 'uZoom'),
         uFocus: gl.getUniformLocation(program, 'uFocus'),
@@ -389,439 +358,4 @@
       }
 
       function smootherstep(e0, e1, x) {
-        const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
-        return t * t * t * (t * (t * 6 - 15) + 10);
-      }
-
-      function boxBlur(src, w, h, radius) {
-        const tmp = new Float32Array(w * h);
-        const dst = new Float32Array(w * h);
-        const inv = 1 / (radius * 2 + 1);
-
-        for (let y = 0; y < h; y++) {
-          const row = y * w;
-          let sum = src[row] * (radius + 1);
-          for (let i = 1; i <= radius; i++) {
-            sum += src[row + Math.min(w - 1, i)];
-          }
-          for (let x = 0; x < w; x++) {
-            tmp[row + x] = sum * inv;
-            const addX = Math.min(w - 1, x + radius + 1);
-            const subX = Math.max(0, x - radius);
-            sum += src[row + addX] - src[row + subX];
-          }
-        }
-
-        for (let x = 0; x < w; x++) {
-          let sum = tmp[x] * (radius + 1);
-          for (let i = 1; i <= radius; i++) {
-            sum += tmp[Math.min(h - 1, i) * w + x];
-          }
-          for (let y = 0; y < h; y++) {
-            dst[y * w + x] = sum * inv;
-            const addY = Math.min(h - 1, y + radius + 1);
-            const subY = Math.max(0, y - radius);
-            sum += tmp[addY * w + x] - tmp[subY * w + x];
-          }
-        }
-        return dst;
-      }
-
-      // ============================================================
-      // 4. PEMROSESAN POTRET ACHA + GRID HEKSAGONAL 100% TANPA DROP
-      // ============================================================
-      function buildParticlesFromImage(img) {
-        const srcW = img.naturalWidth || img.width;
-        const srcH = img.naturalHeight || img.height;
-
-        const cropX = Math.round(srcW * PHOTO_META.cropLeft);
-        const cropW = Math.round(srcW * (PHOTO_META.cropRight - PHOTO_META.cropLeft));
-        const cropH = srcH;
-
-        const targetCropW = 810;
-        const targetCropH = Math.round(targetCropW * (cropH / cropW));
-        const padSide = Math.round(targetCropW * PHOTO_META.padSideRatio);
-        const padTop = Math.round(targetCropH * PHOTO_META.padTopRatio);
-        const padBottom = Math.round(targetCropH * PHOTO_META.padBottomRatio);
-
-        const outW = targetCropW + padSide * 2;
-        const outH = targetCropH + padTop + padBottom;
-
-        const off = document.createElement('canvas');
-        off.width = outW;
-        off.height = outH;
-        const ctx = off.getContext('2d', { willReadFrequently: true });
-        ctx.fillStyle = '#000000';
-        ctx.fillRect(0, 0, outW, outH);
-        ctx.drawImage(img, cropX, 0, cropW, cropH, padSide, padTop, targetCropW, targetCropH);
-
-        const imgData = ctx.getImageData(0, 0, outW, outH).data;
-        const totalPx = outW * outH;
-        const rawLum = new Float32Array(totalPx);
-        const maskArr = new Float32Array(totalPx);
-
-        for (let y = 0; y < outH; y++) {
-          const row = y * outW;
-          for (let x = 0; x < outW; x++) {
-            const idx = row + x;
-            if (x < padSide || x >= padSide + targetCropW || y < padTop || y >= padTop + targetCropH) {
-              rawLum[idx] = 0;
-              maskArr[idx] = 0;
-              continue;
-            }
-
-            const ox = PHOTO_META.cropLeft + ((x - padSide) / targetCropW) * (PHOTO_META.cropRight - PHOTO_META.cropLeft);
-            const oy = (y - padTop) / targetCropH;
-
-            const p4 = idx * 4;
-            const r = imgData[p4];
-            const g = imgData[p4 + 1];
-            const b = imgData[p4 + 2];
-            rawLum[idx] = (0.32 * r + 0.56 * g + 0.12 * b) / 255.0;
-
-            const leftEdge = oy < 0.64
-              ? 0.078 + (oy / 0.64) * 0.138
-              : 0.216 - ((oy - 0.64) / 0.36) * 0.110;
-            const mLeft = smoothstep(leftEdge - 0.012, leftEdge + 0.016, ox);
-
-            let mRight;
-            if (oy < 0.48) {
-              const rEdge = 0.698 - (oy / 0.48) * 0.006;
-              mRight = 1.0 - smoothstep(rEdge - 0.012, rEdge + 0.015, ox);
-            } else {
-              mRight = 1.0 - smoothstep(0.685, 0.815, ox);
-            }
-
-            const mBottom = 1.0 - smoothstep(0.84, 1.00, oy);
-            const mTop = smoothstep(0.0, 0.015, oy);
-            const mLeftLow = oy > 0.66 ? smoothstep(0.105, 0.210, ox) : 1.0;
-
-            maskArr[idx] = mLeft * mRight * mBottom * mTop * mLeftLow;
-          }
-        }
-
-        // Penajaman lokal halus tanpa memotong bayangan jadi lubang hitam
-        const blurFine = boxBlur(rawLum, outW, outH, 2);
-        const blurMed = boxBlur(rawLum, outW, outH, 16);
-
-        const finalLum = new Float32Array(totalPx);
-        const eyeCx = (padSide + ((PHOTO_META.eyeOrigX - PHOTO_META.cropLeft) / (PHOTO_META.cropRight - PHOTO_META.cropLeft)) * targetCropW) / outW;
-        const eyeCy = (padTop + PHOTO_META.eyeOrigY * targetCropH) / outH;
-
-        for (let y = 1; y < outH - 1; y++) {
-          const row = y * outW;
-          const ny = y / outH;
-          for (let x = 1; x < outW - 1; x++) {
-            const idx = row + x;
-            const m = maskArr[idx];
-            if (m < 0.01) {
-              finalLum[idx] = 0;
-              continue;
-            }
-
-            const l = rawLum[idx];
-            const enhanced = l + 0.58 * (l - blurFine[idx]) + 0.26 * (l - blurMed[idx]);
-
-            // Kurva nada mulus [0.03 .. 0.84] menjaga bayangan mata, bibir & jilbab tetap hidup
-            let norm = (enhanced - 0.03) / (0.84 - 0.03);
-            norm = Math.max(0, Math.min(1, norm));
-            const sCurve = norm * norm * (3.0 - 2.0 * norm);
-            const graded = 0.62 * Math.pow(norm, 0.82) + 0.38 * sCurve;
-
-            const nx = x / outW;
-            const dxF = (nx - 0.48) / 0.21;
-            const dyF = (ny - 0.28) / 0.27;
-            const inFace = Math.exp(-(dxF * dxF + dyF * dyF) * 1.6);
-            const helmetLift = 0.095 * (1.0 - inFace) * smoothstep(0.25, 0.85, m);
-
-            const gxM = maskArr[idx + 1] - maskArr[idx - 1];
-            const gyM = maskArr[idx + outW] - maskArr[idx - outW];
-            const rim = Math.min(1.0, Math.hypot(gxM, gyM) * 3.8) * (ny < 0.62 ? 0.22 : 0.0);
-
-            finalLum[idx] = Math.max(0, Math.min(1, (graded + helmetLift + rim) * m));
-          }
-        }
-
-        let seed = 18112004;
-        function rand() {
-          seed |= 0;
-          seed = (seed + 0x6D2B79F5) | 0;
-          let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-        }
-
-        // Grid heksagonal super rapat: 430 kolom (HP) / 530 kolom (laptop/desktop)
-        const isMobile = Math.min(window.innerWidth, window.innerHeight) < 700;
-        const cols = isMobile ? 430 : 530;
-        const imgAspect = outW / outH;
-        const dx = 1.0 / cols;
-        const dy = dx * 0.8660254 * imgAspect;
-        const rows = Math.ceil(1.0 / dy);
-
-        const maxCapacity = cols * rows;
-        const tmpTargets = new Float32Array(maxCapacity * 2);
-        const tmpLums = new Float32Array(maxCapacity);
-        const tmpDigits = new Float32Array(maxCapacity);
-        const tmpRands = new Float32Array(maxCapacity * 3);
-        let count = 0;
-
-        function sampleBilinear(nx, ny) {
-          const fx = Math.max(0, Math.min(outW - 1.001, nx * (outW - 1)));
-          const fy = Math.max(0, Math.min(outH - 1.001, ny * (outH - 1)));
-          const x0 = fx | 0;
-          const y0 = fy | 0;
-          const tx = fx - x0;
-          const ty = fy - y0;
-          const i00 = y0 * outW + x0;
-          const a = finalLum[i00] * (1 - tx) + finalLum[i00 + 1] * tx;
-          const b = finalLum[i00 + outW] * (1 - tx) + finalLum[i00 + outW + 1] * tx;
-          return a * (1 - ty) + b * ty;
-        }
-
-        for (let r = 0; r < rows; r++) {
-          const xOffset = (r & 1) ? dx * 0.5 : 0.0;
-          const baseY = (r + 0.5) * dy;
-          if (baseY > 1.0) break;
-
-          for (let c = 0; c < cols; c++) {
-            const baseX = (c + 0.5) * dx + xOffset;
-            if (baseX > 1.0) continue;
-
-            // Jitter kecil ±12%: hilangkan garis moire tanpa pernah menyisakan lubang
-            const jx = Math.max(0, Math.min(1, baseX + (rand() - 0.5) * dx * 0.24));
-            const jy = Math.max(0, Math.min(1, baseY + (rand() - 0.5) * dy * 0.24));
-            const lumVal = sampleBilinear(jx, jy);
-
-            // Hanya lewati latar belakang hitam murni di luar siluet — tidak ada dropout acak!
-            if (lumVal < 0.015) continue;
-
-            tmpTargets[count * 2] = jx;
-            tmpTargets[count * 2 + 1] = jy;
-            tmpLums[count] = lumVal;
-            tmpDigits[count] = Math.floor(rand() * 10);
-            tmpRands[count * 3] = rand();
-            tmpRands[count * 3 + 1] = rand();
-            tmpRands[count * 3 + 2] = rand();
-            count++;
-          }
-        }
-
-        return {
-          count,
-          cols,
-          targets: tmpTargets.subarray(0, count * 2),
-          lums: tmpLums.subarray(0, count),
-          digits: tmpDigits.subarray(0, count),
-          rands: tmpRands.subarray(0, count * 3),
-          imgAspect,
-          eyeCx,
-          eyeCy
-        };
-      }
-
-      // ============================================================
-      // 5. LOOP RENDER 60 FPS DENGAN WARM-UP & DELTA-TIME CLAMP
-      // ============================================================
-      let particleCount = 0;
-      let gridCols = 530;
-      let imgAspect = 900 / 630;
-      let eyeFocus = { x: 0.545, y: 0.135 };
-      let animTime = 0;
-      let lastNow = 0;
-      let warmupFrames = 0;
-      let rafId = null;
-      let manualZoom = 1.0;
-      let buffers = null;
-
-      function createBuf(data) {
-        const b = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, b);
-        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-        return b;
-      }
-
-      function resize() {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const w = Math.floor(window.innerWidth * dpr);
-        const h = Math.floor(window.innerHeight * dpr);
-        if (canvas.width !== w || canvas.height !== h) {
-          canvas.width = w;
-          canvas.height = h;
-        }
-        gl.viewport(0, 0, canvas.width, canvas.height);
-      }
-
-      window.addEventListener('resize', resize);
-      resize();
-
-      document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) lastNow = performance.now();
-      });
-
-      function resetTimeline() {
-        manualZoom = 1.0;
-        animTime = 0;
-        warmupFrames = 2;
-        lastNow = performance.now();
-      }
-
-      function startAnimation(data) {
-        fallbackEl.style.display = 'none';
-        particleCount = data.count;
-        gridCols = data.cols;
-        imgAspect = data.imgAspect;
-        eyeFocus = { x: data.eyeCx, y: data.eyeCy };
-
-        if (buffers) {
-          gl.deleteBuffer(buffers.target);
-          gl.deleteBuffer(buffers.lum);
-          gl.deleteBuffer(buffers.digit);
-          gl.deleteBuffer(buffers.rand);
-        }
-
-        buffers = {
-          target: createBuf(data.targets),
-          lum: createBuf(data.lums),
-          digit: createBuf(data.digits),
-          rand: createBuf(data.rands)
-        };
-
-        gl.useProgram(program);
-
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffers.target);
-        gl.enableVertexAttribArray(loc.aTarget);
-        gl.vertexAttribPointer(loc.aTarget, 2, gl.FLOAT, false, 0, 0);
-
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffers.lum);
-        gl.enableVertexAttribArray(loc.aLum);
-        gl.vertexAttribPointer(loc.aLum, 1, gl.FLOAT, false, 0, 0);
-
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffers.digit);
-        gl.enableVertexAttribArray(loc.aDigit);
-        gl.vertexAttribPointer(loc.aDigit, 1, gl.FLOAT, false, 0, 0);
-
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffers.rand);
-        gl.enableVertexAttribArray(loc.aRand);
-        gl.vertexAttribPointer(loc.aRand, 3, gl.FLOAT, false, 0, 0);
-
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, atlasTex);
-        gl.uniform1i(loc.uAtlas, 0);
-
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        gl.clearColor(0.0, 0.0, 0.0, 1.0);
-
-        resetTimeline();
-        if (rafId) cancelAnimationFrame(rafId);
-        rafId = requestAnimationFrame(renderFrame);
-      }
-
-      function renderFrame(now) {
-        rafId = requestAnimationFrame(renderFrame);
-
-        if (warmupFrames > 0) {
-          warmupFrames--;
-          lastNow = now;
-        } else {
-          const dt = Math.min(0.033, Math.max(0, (now - lastNow) * 0.001));
-          lastNow = now;
-          animTime += dt;
-        }
-
-        const t = animTime;
-
-        // 0.0s - 5.4s : Kamera mendekat amat halus (0.92x -> 1.00x) saat wajah terbentuk
-        const introBreathe = 0.92 + 0.08 * smootherstep(0.0, 5.4, t);
-
-        // 6.0s - 23.5s: Zoom sinematik C2-smooth langsung ke kedua mata Acha
-        const zEase = smootherstep(6.0, 23.5, t);
-        const isPortrait = window.innerHeight > window.innerWidth;
-        const maxZoom = isPortrait ? 3.85 : 4.75;
-        const autoZoom = introBreathe * Math.pow(maxZoom, zEase);
-        const finalZoom = autoZoom * manualZoom;
-
-        const panEase = smootherstep(6.0, 20.5, t);
-        const focusX = 0.5 + (eyeFocus.x - 0.5) * panEase;
-        const focusY = 0.5 + (eyeFocus.y - 0.5) * panEase;
-
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-        gl.clear(gl.COLOR_BUFFER_BIT);
-        gl.useProgram(program);
-        gl.uniform1f(loc.uTime, t);
-        gl.uniform2f(loc.uResolution, canvas.width, canvas.height);
-        gl.uniform1f(loc.uDpr, dpr);
-        gl.uniform1f(loc.uImgAspect, imgAspect);
-        gl.uniform1f(loc.uZoom, finalZoom);
-        gl.uniform2f(loc.uFocus, focusX, focusY);
-        gl.uniform1f(loc.uCols, gridCols);
-        gl.uniform1f(loc.uMaxPt, maxSupportedPt);
-
-        gl.drawArrays(gl.POINTS, 0, particleCount);
-      }
-
-      // Klik / tap layar atau tekan Spasi/R untuk memutar ulang dari awal
-      canvas.addEventListener('click', () => {
-        if (!buffers) return;
-        resetTimeline();
-      });
-
-      window.addEventListener('keydown', (e) => {
-        if ((e.code === 'Space' || e.key === 'r' || e.key === 'R') && buffers) {
-          resetTimeline();
-        }
-      });
-
-      canvas.addEventListener('wheel', (e) => {
-        if (!buffers) return;
-        e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.08 : 0.925;
-        manualZoom = Math.max(0.75, Math.min(3.0, manualZoom * factor));
-      }, { passive: false });
-
-      // ============================================================
-      // 6. MUAT OTOMATIS FOTO ACHA
-      // ============================================================
-      function loadImageFromSrc(src, onFail) {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-          try {
-            const data = buildParticlesFromImage(img);
-            startAnimation(data);
-          } catch (err) {
-            if (onFail) onFail();
-            else fallbackEl.style.display = 'flex';
-          }
-        };
-        img.onerror = () => {
-          if (onFail) onFail();
-          else fallbackEl.style.display = 'flex';
-        };
-        img.src = src;
-      }
-
-      function tryCandidates(index) {
-        if (index >= IMAGE_CANDIDATES.length) {
-          fallbackEl.style.display = 'flex';
-          return;
-        }
-        loadImageFromSrc(encodeURI(IMAGE_CANDIDATES[index]), () => tryCandidates(index + 1));
-      }
-
-      fallbackEl.addEventListener('click', () => fileInput.click());
-      fileInput.addEventListener('change', (e) => {
-        const file = e.target.files && e.target.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (ev) => loadImageFromSrc(ev.target.result);
-        reader.readAsDataURL(file);
-      });
-
-      tryCandidates(0);
-    })();
-  </script>
-</body>
-</html>
+        const t = Math.max(0
